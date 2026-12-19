@@ -185,6 +185,7 @@ export class Accounts {
             ? "signed_in"
             : "login_required",
       modelStates: modelStates(a),
+      routingRestrictionsDisabled: a.routingRestrictionsDisabled === true,
       createdAt: a.createdAt,
       quota: safeQuota(a.quota),
       subscription: safeSubscription(a.subscription),
@@ -602,10 +603,12 @@ export class Accounts {
       !input ||
       typeof input !== "object" ||
       Array.isArray(input) ||
-      Object.keys(input).some((k) => !["label", "enabled"].includes(k))
+      Object.keys(input).some((k) => !["label", "enabled", "routingRestrictionsDisabled"].includes(k))
     )
       throw fault("INVALID_ACCOUNT_UPDATE");
     if (input.enabled !== undefined && typeof input.enabled !== "boolean")
+      throw fault("INVALID_ACCOUNT_UPDATE");
+    if (input.routingRestrictionsDisabled !== undefined && typeof input.routingRestrictionsDisabled !== "boolean")
       throw fault("INVALID_ACCOUNT_UPDATE");
     if (
       input.label !== undefined &&
@@ -616,6 +619,7 @@ export class Accounts {
       throw fault("INVALID_ACCOUNT_LABEL");
     if (input.enabled !== undefined) a.enabled = input.enabled;
     if (input.label !== undefined) a.label = input.label.trim();
+    if (input.routingRestrictionsDisabled !== undefined) a.routingRestrictionsDisabled = input.routingRestrictionsDisabled;
     this.store.save();
   }
   remove(id) {

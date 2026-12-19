@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRoutingAccountIds, parseRoutingAccountIds } from '../src/gateway/routing-policy.mjs';
 import { AccountPool } from '../src/gateway/pool.mjs';
+import { modelRoutingAllowed, publishedModelRoutingAllowed } from '../src/gateway/provider-state.mjs';
 import { NATIVE_MODELS } from '../src/openai-contract.mjs';
 import { fixture } from './gateway-fixture.mjs';
 const chat = model => ({ model, messages: [{ role: 'user', content: 'Synthetic routing check' }] });
@@ -85,4 +86,67 @@ test('soft affinity rechecks the copied allowlist even with general retry disabl
   const result = await restricted.run({ owner: 'synthetic-owner', sessionId: 'old-session', model: 'gemini-helium' }, async id => { seen.push(id); return 'Synthetic'; });
   assert.equal(result.accountId, 'acc-0'); assert.deepEqual(seen, ['acc-0']);
   assert.equal(restricted.routingAllowed('acc-1'), false);
+});
+
+test('per-account disabled routing restrictions bypass plan and tier gates, never deployment allowlist or disabled state', async t => {
+  const NEON = 'gemini-neon', CARBON = 'gemini-carbon', HELIUM = 'gemini-helium';
+  const official = nativeTier => ({ source: 'official', provider: 'google-robin', rpc: 'GetUserStatus', status: 'ok', nativeTier, updatedAt: '2026-11-20T12:00:00.000Z' });
+  const free = { subscription: official(1) };
+  assert.equal(modelRoutingAllowed(free, NEON), false);
+  assert.equal(publishedModelRoutingAllowed(free, HELIUM), false);
+  const unrestricted = { ...free, routingRestrictionsDisabled: true };
+  assert.equal(modelRoutingAllowed(unrestricted, NEON), true);
+  assert.equal(modelRoutingAllowed(unrestricted, CARBON), true);
+  assert.equal(publishedModelRoutingAllowed(unrestricted, HELIUM), true);
+  // Only the explicit boolean true opts out; strings or other truthy values keep the normal gate.
+  assert.equal(modelRoutingAllowed({ ...free, routingRestrictionsDisabled: 'true' }, NEON), false);
+  const jio = { subscription: { ...official(2), nativePromo: 2 } };
+  assert.equal(modelRoutingAllowed(jio, CARBON), false);
+  assert.equal(modelRoutingAllowed({ ...jio, routingRestrictionsDisabled: true }, CARBON), true);
+
+  const accounts = { list: () => [
+    { id: 'acc-0', enabled: true, status: 'ready', routingRestrictionsDisabled: true },
+    { id: 'acc-1', enabled: true, status: 'ready', routingRestrictionsDisabled: true },
+    { id: 'acc-2', enabled: false, status: 'ready', routingRestrictionsDisabled: true },
+  ] };
+  const restrictedPool = new AccountPool(accounts, { routingAccountIds: ['acc-1'] });
+  assert.deepEqual(restrictedPool.available(NEON, { publishedModel: NEON }).map(a => a.id), ['acc-1']);
+  const jioContexts = [];
+  const jioPool = new AccountPool({ list: () => [{ id: 'acc-jio', enabled: true, status: 'ready', routingRestrictionsDisabled: true, subscription: { ...official(2), nativePromo: 2 } }] });
+  const jioResult = await jioPool.run({ owner: 'synthetic-owner', model: CARBON, preferTierOrder: 'high_first' }, async (id, context) => { jioContexts.push(context); return 'Synthetic'; });
+  assert.equal(jioResult.accountId, 'acc-jio');
+  assert.notEqual(jioContexts[0].skipImageUpscale, true);
+
+  const f = await fixture({ accountCount: 1, allowFailover: false });
+  t.after(f.close);
+  f.store.data.accounts[0].subscription = official(1);
+  const pool = f.app.pool;
+  assert.equal(pool.hasEligibleAccount(NEON, { publishedModel: NEON }), false);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { publishedModel: HELIUM }), false);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { requireConfirmedHighResImageTier: true }), false);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { excludeConfirmedFree: true }), false);
+  const rejected = await f.admin('accounts/acc-0', { method: 'PATCH', body: { routingRestrictionsDisabled: 'true' } });
+  assert.equal(rejected.status, 400); await rejected.text();
+  const updated = await f.admin('accounts/acc-0', { method: 'PATCH', body: { routingRestrictionsDisabled: true } });
+  assert.equal(updated.status, 200); await updated.text();
+  assert.equal(f.app.accounts.list()[0].routingRestrictionsDisabled, true);
+  const snap = pool.snapshotAccounts().find(a => a.id === 'acc-0');
+  assert.equal(snap.routingRestrictionsDisabled, true);
+  assert.deepEqual(snap.planExcludedModels, []);
+  for (const model of [NEON, CARBON, HELIUM]) assert.equal(snap.routingEligibilityByModel[model], true, model);
+  assert.equal(pool.hasEligibleAccount(NEON, { publishedModel: NEON }), true);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { publishedModel: HELIUM }), true);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { requireConfirmedHighResImageTier: true }), true);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { excludeConfirmedFree: true }), true);
+  const served = await f.api('/v1/chat/completions', { method: 'POST', body: chat(CARBON) });
+  assert.equal(served.status, 200);
+  assert.equal(served.headers.get('x-native-mode'), '8');
+  await served.text();
+  assert.equal(f.app.overview().requests[0].accountId, 'acc-0');
+  const restored = await f.admin('accounts/acc-0', { method: 'PATCH', body: { routingRestrictionsDisabled: false } });
+  assert.equal(restored.status, 200); await restored.text();
+  assert.equal(pool.hasEligibleAccount(NEON, { publishedModel: NEON }), false);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { publishedModel: HELIUM }), false);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { requireConfirmedHighResImageTier: true }), false);
+  assert.equal(pool.hasEligibleAccount(HELIUM, { excludeConfirmedFree: true }), false);
 });

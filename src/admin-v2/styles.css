@@ -1249,6 +1249,20 @@ button.history-chip[data-history-state=off], button.memory-chip[data-memory-stat
 .enabled-switch[aria-checked=true]:hover {
   background: color-mix(in srgb, #000000 10%, var(--switch-on));
 }
+.routing-restrictions-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+.routing-restrictions-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.routing-restrictions-copy p { margin: 0; }
 
 .daily-quota {
   display: grid;

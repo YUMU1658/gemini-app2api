@@ -13,6 +13,7 @@ import {
   isProviderRejection,
   modelRoutingAllowed,
   publishedModelRoutingAllowed,
+  routingRestrictionsDisabled,
 } from "./provider-state.mjs";
 import { canonicalModel, FREE_TIER_MODELS } from "../openai-contract.mjs";
 
@@ -290,14 +291,15 @@ export class AccountPool {
     this.#pacing.clear();
   }
   #isStructurallyEligible(account, model, { excludeConfirmedFree = false, requireConfirmedHighResImageTier = false, publishedModel = null } = {}) {
+    const unrestricted = routingRestrictionsDisabled(account);
     return (
       this.routingAllowed(account.id) &&
       account.enabled &&
       account.status === "ready" &&
       modelRoutingAllowed(account, model) &&
       (!publishedModel || publishedModelRoutingAllowed(account, publishedModel)) &&
-      (!excludeConfirmedFree || !isConfirmedFreeSubscription(account)) &&
-      (!requireConfirmedHighResImageTier || isConfirmedHighResImageSubscription(account))
+      (unrestricted || !excludeConfirmedFree || !isConfirmedFreeSubscription(account)) &&
+      (unrestricted || !requireConfirmedHighResImageTier || isConfirmedHighResImageSubscription(account))
     );
   }
   #tierRank(account, preferTierOrder) {
@@ -667,7 +669,7 @@ export class AccountPool {
         let keepSlotForBackoff = false;
         try {
           const result = await execute(account.id, { owner, sessionId: sessionId ?? null, responseSessionId: id, signal,
-            ...(effectivePreferTierOrder === 'high_first' && subscriptionPolicy(account).skipImageUpscale ? { skipImageUpscale: true } : {}),
+            ...(effectivePreferTierOrder === 'high_first' && !routingRestrictionsDisabled(account) && subscriptionPolicy(account).skipImageUpscale ? { skipImageUpscale: true } : {}),
             failover: previous !== null, failoverReason: previous?.reason ?? null, recoveryCode: formatRecoveryCode, recoveryReason: formatRecoveryReason });
           this.#telemetry.succeed(account.id, model, result);
           outcome = { accountId: account.id, model, lastFailure: null };

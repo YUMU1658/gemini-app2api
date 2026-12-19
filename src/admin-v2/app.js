@@ -192,6 +192,23 @@ function accountRoutingLabel(a) {
   if (a.routingEligible === false) return L('Not currently eligible for new requests', '目前未能接收新請求');
   return t('unknown');
 }
+function accountRoutingRestrictionsView(a) {
+  const disabled = a.routingRestrictionsDisabled === true;
+  return el('div', { class: 'routing-restrictions-setting', 'data-routing-restrictions': a.id },
+    el('div', { class: 'routing-restrictions-copy' },
+      el('strong', {}, L('Disable routing restrictions', '停用路由限制', '禁用路由限制')),
+      el('p', { class: 'help' }, L(
+        'When enabled, model routing gates for this account are bypassed: every requested model ID is allowed regardless of subscription tier or plan gating. Upstream Google may still reject a model.',
+        '啟用後，此帳戶的模型路由限制會被略過：任何請求的模型 ID 均會允許，無論訂閱層級或方案限制。上游 Google 仍可能拒絕模型。',
+        '启用后，该账号的模型路由限制将被忽略：任何请求的模型 ID 都会放行，无论订阅层级或方案限制。上游 Google 仍可能拒绝模型。',
+      ))),
+    btn(disabled ? L('Restrictions disabled', '限制已停用', '限制已禁用') : L('Restrictions enforced', '限制生效中', '限制生效中'), () => toggleRoutingRestrictions(a), {
+      class: 'enabled-switch', role: 'switch', 'aria-checked': String(disabled),
+      'data-action': 'toggle-routing-restrictions', 'data-id': a.id,
+      'aria-label': L('Disable routing restrictions for ', '停用路由限制：', '禁用路由限制：') + accountDisplayName(a),
+      disabled: S.actionBusy,
+    }));
+}
 const accountStatus = a => {
   if (!a.enabled) return badge(t('disabled'));
   const status = a.status === 'ready' && accountCoolingDown(a) ? 'cooldown' : (a.status || 'unknown');
@@ -1827,9 +1844,11 @@ function renderAccountDrawer() {
         [L('Authentication', '登入驗證'), t(a.authenticationStatus || 'unknown')],
         [t('status'), accountStatus(a)],
         [L('Request routing', '請求路由'), routingLabel],
+        [L('Routing restrictions', '路由限制', '路由限制'), a.routingRestrictionsDisabled === true ? L('Disabled — any model ID allowed regardless of subscription tier', '已停用 — 任何模型 ID 均允許，無論訂閱層級', '已禁用 — 任何模型 ID 均放行，无论订阅层级') : L('Standard plan and tier rules', '一般方案與層級規則', '标准方案与层级规则')],
         [L('Requests / failures / in flight', '請求／失敗／執行中'), `${a.requests ?? '—'} / ${a.failures ?? '—'} / ${a.inFlight ?? '—'}`],
         [L('Last used', '上次使用'), date(a.lastUsedAt)],
       ]),
+      accountRoutingRestrictionsView(a),
       el('div', { id: `drawer-raw-paths-${a.id}` }, accountRawRowIdentities(a))),
     accountQuotaView(a),
     accountSubscriptionView(a),
@@ -1901,7 +1920,7 @@ function accountResults() {
               el('span', { class: 'avatar', 'aria-hidden': true }, accountInitials(a)),
               el('div', { class: 'identity-copy' },
                 el('button', { type: 'button', class: 'identity-title-btn', 'data-action': 'open-drawer-title', 'data-id': a.id, onClick: () => openAccountDrawer(a.id) }, el('h2', {}, accountDisplayName(a))),
-                el('div', { class: 'daily-identity-meta' }, accountStatusStrip(a), accountNeedsSignIn(a) && el('small', { class: 'identity-flag amber' }, L('Sign-in needed', '需要重新登入')), a.routingAllowed === false && el('small', { class: 'identity-flag muted', 'data-routing-excluded': '' }, L('Not used for requests', '不會用於請求')), accountModelChips(a))))),
+                el('div', { class: 'daily-identity-meta' }, accountStatusStrip(a), accountNeedsSignIn(a) && el('small', { class: 'identity-flag amber' }, L('Sign-in needed', '需要重新登入')), a.routingAllowed === false && el('small', { class: 'identity-flag muted', 'data-routing-excluded': '' }, L('Not used for requests', '不會用於請求')), a.routingRestrictionsDisabled === true && el('small', { class: 'identity-flag amber', 'data-routing-restrictions-disabled': '' }, L('Routing restrictions disabled', '路由限制已停用', '路由限制已禁用')), accountModelChips(a))))),
           btn(t(a.enabled ? 'disable' : 'enable'), () => toggleAccount(a), { class: 'enabled-switch', role: 'switch', 'aria-checked': String(a.enabled), 'data-action': 'toggle-account', 'data-id': a.id, 'aria-label': `${t(a.enabled ? 'disable' : 'enable')} ${accountDisplayName(a)}` }),
           dailyQuota(a),
           el('div', { class: 'daily-test' },
@@ -2474,6 +2493,14 @@ function toggleAccount(a) {
     await mutationDone();
   }).catch(error => toast(safeError(error))).finally(() => { S.actionBusy = false; });
 }
+function toggleRoutingRestrictions(a) {
+  if (S.actionBusy) return;
+  S.actionBusy = true;
+  return Promise.resolve().then(async () => {
+    await api(`/accounts/${encodeURIComponent(a.id)}`, { method: 'PATCH', data: { routingRestrictionsDisabled: a.routingRestrictionsDisabled !== true } });
+    await mutationDone(L('Routing restrictions updated.', '路由限制已更新。', '路由限制已更新。'));
+  }).catch(error => toast(safeError(error))).finally(() => { S.actionBusy = false; });
+}
 function renameAccount(a) { labelDialog(L('Rename account', '重新命名帳戶'), L('The verified email is used automatically. You can set a local display name instead; do not enter secrets.', '預設自動使用已驗證電郵，你亦可改用本地顯示名稱，請勿輸入秘密。'), a.label || '', L('Save label', '儲存標籤'), async label => { await api(`/accounts/${encodeURIComponent(a.id)}`, { method: 'PATCH', data: { enabled: Boolean(a.enabled), label } }); await mutationDone(); }); }
 function removeAccount(a) {
   confirmDialog(L('Remove local account secrets?', '移除本機帳戶秘密？'), L('This permanently removes this account from the local gateway. It does NOT revoke access at Google. To revoke provider access, manage your Google account personally. This cannot be undone here.', '這會永久從本機閘道移除此帳戶，但不會撤銷 Google 端存取權。如需撤銷供應商存取權，請自行管理 Google 帳戶。此操作無法在此還原。'), `${accountDisplayName(a)} · ${a.id}`, async () => { await api(`/accounts/${encodeURIComponent(a.id)}`, { method: 'DELETE' }); await mutationDone(L('Local account removed.', '已移除本機帳戶。')); }, L('Remove local account', '移除本機帳戶'), true);
@@ -2768,6 +2795,9 @@ async function runPlayground(model, prompt) {
 /* Synthetic fixture exists only in memory, and is constructed only under ?demo=1. */
 function syncDemoAccountRouting(a) {
   a.routingAllowed = a.routingAllowed !== false;
+  const tier = a.subscription?.status === 'ok' ? a.subscription.tier : null;
+  const excluded = tier === 'free' ? ['gemini-neon', 'gemini-carbon', 'gemini-helium'] : tier === 'plus' ? ['gemini-neon', 'gemini-carbon'] : a.subscription?.promo === 'jio' ? ['gemini-carbon'] : [];
+  a.planExcludedModels = a.routingRestrictionsDisabled === true ? [] : excluded;
   a.routingEligible = Boolean(a.routingAllowed && a.enabled && a.status === 'ready' && !accountCoolingDown(a) && !accountNeedsSignIn(a) && (!finite(a.inFlight) || a.inFlight < 2));
   return a;
 }

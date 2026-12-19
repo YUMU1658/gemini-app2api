@@ -49,11 +49,17 @@ export function isConfirmedStandardImageSubscription(account) {
 export function isConfirmedHighResImageSubscription(account) {
   return subscriptionPolicy(account).highResImage;
 }
+// Per-account opt-out from subscription/plan model routing restrictions. Only an explicit
+// boolean true disables the restrictions; missing or malformed stored values keep the default.
+export function routingRestrictionsDisabled(account) {
+  return account?.routingRestrictionsDisabled === true;
+}
 // Plan-gated models: routed only after a verified turn newer than the confirmed plan snapshot.
 const isPlanGatedModel = (account, model) =>
   (model === "gemini-neon" && isConfirmedNeonExcludedSubscription(account)) ||
   (model === "gemini-carbon" && isConfirmedCarbonExcludedSubscription(account));
 export function modelRoutingAllowed(account, model) {
+  if (routingRestrictionsDisabled(account)) return true;
   // Promotion policy takes precedence over any previously verified Carbon state.
   if (model === 'gemini-carbon' && subscriptionPolicy(account).excludeCarbon) return false;
   if (isPlanGatedModel(account, model)) {
@@ -68,6 +74,7 @@ export function modelRoutingAllowed(account, model) {
 // purely as a tier-routing profile (Free is a valid media target), so media callers use
 // modelRoutingAllowed through the pool routing key and never pass a published model.
 export function publishedModelRoutingAllowed(account, model) {
+  if (routingRestrictionsDisabled(account)) return true;
   if (model === 'gemini-helium' && isConfirmedHeliumExcludedSubscription(account)) return false;
   return modelRoutingAllowed(account, model);
 }
